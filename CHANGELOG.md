@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.4.4] - 2026-12-22
+
+### Changed
+- **Dependencies:** `golang.org/x/term` v0.47.0 → v0.48.0 and `golang.org/x/sys` v0.49.0 → v0.50.0 ([#136](https://github.com/Coastal-Programs/notion-cli/pull/136)).
+
+### Security
+- **Pinned Go toolchain `go1.26.12` in `go.mod`, closing 14 reachable standard-library vulnerabilities.** `govulncheck` reported 14 advisories in `net/http`, `net/textproto`, `crypto/tls` and `crypto/x509` as reachable when built with `go1.26.6`, the toolchain 6.4.3 shipped with. All are fixed by `go1.26.12`, and `govulncheck ./...` is clean again.
+
+### CI
+- Bumped `actions/setup-go` to v7.1.0 and `anthropics/claude-code-action` to a newer `v1` commit ([#135](https://github.com/Coastal-Programs/notion-cli/pull/135), [#138](https://github.com/Coastal-Programs/notion-cli/pull/138), [#139](https://github.com/Coastal-Programs/notion-cli/pull/139)).
+
 ## [6.4.3] - 2026-11-05
 
 ### Added

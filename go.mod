@@ -2,7 +2,7 @@ module github.com/Coastal-Programs/notion-cli/v6
 
 go 1.26.0
 
-toolchain go1.26.6
+toolchain go1.26.12
 
 require (
 	github.com/spf13/cobra v1.10.2
