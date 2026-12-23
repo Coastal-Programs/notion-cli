@@ -2,7 +2,6 @@ package commands
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -30,7 +29,7 @@ func newSearchCmd() *cobra.Command {
 	cmd.Flags().StringP("sort-direction", "d", "desc", "Sort direction (asc or desc)")
 	cmd.Flags().StringP("property", "p", "", "Filter by object type (data_source, database, or page)")
 	cmd.Flags().StringP("start-cursor", "c", "", "Pagination cursor")
-	cmd.Flags().IntP("page-size", "s", 5, "Number of results per page")
+	cmd.Flags().IntP("page-size", "s", 5, "Number of results per page (100 with --limit or filters unless set)")
 	cmd.Flags().String("database", "", "Filter results by database ID")
 	cmd.Flags().String("created-after", "", "Filter: created after date (YYYY-MM-DD)")
 	cmd.Flags().String("created-before", "", "Filter: created before date (YYYY-MM-DD)")
@@ -94,15 +93,17 @@ func runSearch(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	if ps, _ := cmd.Flags().GetInt("page-size"); ps > 0 {
-		if ps > 100 {
-			return handleError(cmd, &clierrors.NotionCLIError{
-				Code:    clierrors.CodeInvalidRequest,
-				Message: fmt.Sprintf("--page-size must be between 1 and 100, got %d", ps),
-			})
-		}
-		body["page_size"] = ps
+	pageSize, _ := cmd.Flags().GetInt("page-size")
+	if pageSize > 100 {
+		return handleError(cmd, &clierrors.NotionCLIError{
+			Code:    clierrors.CodeInvalidRequest,
+			Message: fmt.Sprintf("--page-size must be between 1 and 100, got %d", pageSize),
+		})
 	}
+	if pageSize <= 0 {
+		pageSize = 100 // Notion's own default
+	}
+	body["page_size"] = pageSize
 
 	if sc, _ := cmd.Flags().GetString("start-cursor"); sc != "" {
 		body["start_cursor"] = sc
@@ -133,16 +134,27 @@ func runSearch(cmd *cobra.Command, _ []string) error {
 	}
 
 	needsClientFilter := dbFilter != "" || createdAfter != "" || createdBefore != "" || editedAfter != "" || editedBefore != ""
+	// A fetch that can span many pages uses Notion's maximum unless told otherwise.
+	if (limit > 0 || needsClientFilter) && !cmd.Flags().Changed("page-size") {
+		pageSize = 100
+		body["page_size"] = pageSize
+	}
 
 	p := output.NewPrinter(outputFormat(cmd))
 	var allResults []any
+	var status pageStatus
 	pageCount := 0
 
 	for {
 		pageCount++
 		if pageCount > maxPaginationPages {
-			fmt.Fprintf(os.Stderr, "Warning: reached maximum pagination limit (%d pages)\n", maxPaginationPages)
+			warnPageLimit(cmd.ErrOrStderr())
 			break
+		}
+
+		// Ask only for what --limit still needs, so next_cursor resumes right after it.
+		if limit > 0 && !needsClientFilter {
+			body["page_size"] = min(pageSize, limit-len(allResults))
 		}
 
 		result, err := client.Search(cmd.Context(), body)
@@ -157,30 +169,30 @@ func runSearch(cmd *cobra.Command, _ []string) error {
 		}
 
 		allResults = append(allResults, results...)
+		status.add(result)
 
 		if limit > 0 && len(allResults) >= limit {
-			allResults = allResults[:limit]
-			break
-		}
-
-		hasMore, _ := result["has_more"].(bool)
-		nextCursor, _ := result["next_cursor"].(string)
-
-		if !hasMore || nextCursor == "" {
+			if len(allResults) > limit {
+				allResults = allResults[:limit]
+				// No cursor points between the rows kept and the rows cut.
+				status.hasMore, status.nextCursor = true, nil
+			}
 			break
 		}
 
 		// Only continue paginating if we need more results for limit or client-side filters
-		if limit == 0 && !needsClientFilter {
+		if (limit == 0 && !needsClientFilter) || status.cursor() == "" {
 			break
 		}
-		body["start_cursor"] = nextCursor
+		body["start_cursor"] = status.cursor()
 	}
 
 	data := map[string]any{
 		"results":      allResults,
 		"result_count": len(allResults),
 	}
+	status.report(data, p.Format)
+	status.warnIncomplete(cmd.ErrOrStderr())
 
 	p.PrintSuccess(data, "search", start)
 	return nil

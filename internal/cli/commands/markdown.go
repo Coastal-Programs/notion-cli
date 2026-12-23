@@ -39,12 +39,13 @@ func newMarkdownGetCmd() *cobra.Command {
 		Long: "Retrieve the full content of a Notion page as enhanced markdown.\n\n" +
 			"By default, prints the raw markdown to stdout. Use --output json|csv|table\n" +
 			"to wrap the response in the standard envelope (markdown is exposed under\n" +
-			"the `content` field). Use --output PATH to write the markdown to a file.",
+			"the `content` field). Use --file PATH to write the markdown to a file.",
 		Args: cobra.ExactArgs(1),
 		RunE: runMarkdownGet,
 	}
 
 	cmd.Flags().String("file", "", "Write markdown to this file path (instead of stdout)")
+	cmd.Flags().Bool("include-transcript", false, "Include full meeting note transcripts (default: a link to each)")
 	addOutputFlags(cmd)
 
 	return cmd
@@ -63,7 +64,8 @@ func runMarkdownGet(cmd *cobra.Command, args []string) error {
 		return handleError(cmd, err)
 	}
 
-	result, err := client.PageMarkdownGet(cmd.Context(), pageID, notion.QueryParams{})
+	transcript, _ := cmd.Flags().GetBool("include-transcript")
+	result, err := client.PageMarkdownGet(cmd.Context(), pageID, notion.QueryParams{IncludeTranscript: transcript})
 	if err != nil {
 		return handleError(cmd, err)
 	}
@@ -124,7 +126,7 @@ func newMarkdownSetCmd() *cobra.Command {
 	cmd.Flags().String("content", "", "Markdown content as a literal string")
 	cmd.Flags().String("file", "", "Path to a markdown file")
 	cmd.Flags().Bool("append", false, "Append content instead of replacing")
-	cmd.Flags().Bool("allow-deleting-content", false, "Permit removal of child pages or databases")
+	cmd.Flags().Bool("allow-deleting-content", false, "When replacing, permit removal of child pages or databases")
 	cmd.MarkFlagsMutuallyExclusive("content", "file")
 	addOutputFlags(cmd)
 
@@ -165,13 +167,10 @@ func runMarkdownSet(cmd *cobra.Command, args []string) error {
 
 	var body map[string]any
 	if appendMode {
-		inner := map[string]any{"new_str": content}
-		if allowDelete {
-			inner["allow_deleting_content"] = true
-		}
+		// insert_content takes `content`; it deletes nothing, so allowDelete does not apply.
 		body = map[string]any{
 			"type":           "insert_content",
-			"insert_content": inner,
+			"insert_content": map[string]any{"content": content},
 		}
 	} else {
 		inner := map[string]any{"new_str": content}

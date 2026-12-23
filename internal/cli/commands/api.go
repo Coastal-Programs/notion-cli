@@ -58,8 +58,9 @@ page's results into one list.`,
   # Retrieve an async task
   notion-cli api async_tasks/<task_id>
 
-  # Opt into a beta for one call
-  notion-cli api -H 'Notion-Beta: workspace-as-code' workspaces/<id>/export
+  # Opt into a beta for one call (status group filters)
+  notion-cli api -H 'Notion-Beta: status-group-filters-2026-10-06' data_sources/<id>/query \
+    -F 'filter={"property":"Status","status":{"group_equals":"Complete"}}'
 
   # Move a page to trash
   notion-cli api -X PATCH pages/<id> -F in_trash=true`,
@@ -148,9 +149,10 @@ func runAPI(cmd *cobra.Command, args []string) error {
 	}
 
 	var results []any
+	var status pageStatus
 	for page := 1; ; page++ {
 		if page > maxPaginationPages {
-			fmt.Fprintf(os.Stderr, "Warning: reached maximum pagination limit (%d pages)\n", maxPaginationPages)
+			warnPageLimit(cmd.ErrOrStderr())
 			break
 		}
 		result, err := client.Request(cmd.Context(), req)
@@ -164,10 +166,10 @@ func runAPI(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 		results = append(results, pageResults...)
+		status.add(result)
 
-		hasMore, _ := result["has_more"].(bool)
-		nextCursor, _ := result["next_cursor"].(string)
-		if !hasMore || nextCursor == "" {
+		nextCursor := status.cursor()
+		if nextCursor == "" {
 			break
 		}
 		// Notion reads the cursor from the query on GET and from the body on POST.
@@ -180,12 +182,15 @@ func runAPI(cmd *cobra.Command, args []string) error {
 			req.Body["start_cursor"] = nextCursor
 		}
 	}
-	p.PrintSuccess(map[string]any{
+	data := map[string]any{
 		"object":       "list",
 		"results":      results,
 		"result_count": len(results),
-		"has_more":     false,
-	}, "api", start)
+		"has_more":     status.hasMore,
+	}
+	status.report(data, p.Format)
+	status.warnIncomplete(cmd.ErrOrStderr())
+	p.PrintSuccess(data, "api", start)
 	return nil
 }
 

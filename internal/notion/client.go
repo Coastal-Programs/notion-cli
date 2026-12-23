@@ -50,12 +50,14 @@ func (e *APIError) Error() string {
 
 // QueryParams holds pagination parameters for list endpoints. BlockID and
 // PageID are used by endpoints that filter by a parent identifier in the
-// query string (e.g. GET /v1/comments).
+// query string (e.g. GET /v1/comments). IncludeTranscript applies to
+// GET /v1/pages/{id}/markdown.
 type QueryParams struct {
-	StartCursor string
-	PageSize    int
-	BlockID     string
-	PageID      string
+	StartCursor       string
+	PageSize          int
+	BlockID           string
+	PageID            string
+	IncludeTranscript bool
 }
 
 // Values converts QueryParams to url.Values for use in HTTP requests.
@@ -72,6 +74,9 @@ func (q QueryParams) Values() url.Values {
 	}
 	if q.PageID != "" {
 		v.Set("page_id", q.PageID)
+	}
+	if q.IncludeTranscript {
+		v.Set("include_transcript", "true")
 	}
 	return v
 }
@@ -430,11 +435,6 @@ func (c *Client) ViewQueryDelete(ctx context.Context, viewID, queryID string) (m
 // CustomEmojiList lists custom emojis in the workspace with pagination.
 func (c *Client) CustomEmojiList(ctx context.Context, query QueryParams) (map[string]any, error) {
 	return c.get(ctx, "/custom_emojis", query.Values())
-}
-
-// CustomEmojiRetrieve retrieves a single custom emoji by ID.
-func (c *Client) CustomEmojiRetrieve(ctx context.Context, id string) (map[string]any, error) {
-	return c.get(ctx, "/custom_emojis/"+id, nil)
 }
 
 // --- Search ---
