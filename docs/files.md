@@ -41,6 +41,9 @@ Files ≤20 MB use a single-part upload (one `send` request, no `complete`
 call). Files >20 MB are split into chunks and require a `complete` call after
 all parts are sent. A progress bar is shown on stderr when stderr is a TTY.
 
+The content type comes from the file extension. `.m4a`, `.wav` and `.aac` are
+always sent as `audio/mp4`, `audio/wav` and `audio/aac`, which Notion accepts.
+
 EXAMPLES
 
 ```bash

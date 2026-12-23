@@ -1767,28 +1767,6 @@ func TestQueryParamsValues_Empty(t *testing.T) {
 	}
 }
 
-// --- CustomEmojiRetrieve test ---
-
-func TestCustomEmojiRetrieve(t *testing.T) {
-	c, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Errorf("method = %s, want GET", r.Method)
-		}
-		if r.URL.Path != "/custom_emojis/emoji-1" {
-			t.Errorf("path = %s", r.URL.Path)
-		}
-		writeJSON(t, w, 200, map[string]any{"id": "emoji-1", "name": "party"})
-	})
-
-	result, err := c.CustomEmojiRetrieve(context.Background(), "emoji-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result["name"] != "party" {
-		t.Errorf("name = %v", result["name"])
-	}
-}
-
 // --- doFormData error path tests ---
 
 func TestFileUploadSend_4xxError(t *testing.T) {

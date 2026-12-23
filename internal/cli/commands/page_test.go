@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -722,5 +723,40 @@ func TestPageMove_WithDataSource(t *testing.T) {
 	_, _, err := runPageRoot(t, "page", "move", testPageID, "--data-source", dsID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// Notion's move endpoint has no workspace parent, so fail before any token or request.
+func TestPageMove_WorkspaceUnsupported(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("NOTION_TOKEN", "")
+
+	_, _, err := runPageRoot(t, "page", "move", testPageID, "--workspace")
+
+	var cliErr *clierrors.NotionCLIError
+	if !errors.As(err, &cliErr) || cliErr.Code != clierrors.CodeInvalidRequest || cliErr.ExitCode() != clierrors.ExitCLIError {
+		t.Fatalf("err = %v, want INVALID_REQUEST with exit 2", err)
+	}
+	if !strings.Contains(strings.Join(cliErr.Suggestions, " "), "--parent") {
+		t.Errorf("suggestions should say what to do instead: %v", cliErr.Suggestions)
+	}
+}
+
+func TestPageMove_DoesNotOfferWorkspace(t *testing.T) {
+	_, help, err := runPageRoot(t, "page", "move", "--help")
+	if err != nil {
+		t.Fatalf("help: %v", err)
+	}
+	if strings.Contains(help.String(), "--workspace") {
+		t.Errorf("help still offers --workspace:\n%s", help.String())
+	}
+
+	_, _, err = runPageRoot(t, "page", "move", testPageID)
+	var cliErr *clierrors.NotionCLIError
+	if !errors.As(err, &cliErr) {
+		t.Fatalf("err = %v", err)
+	}
+	if text := cliErr.Message + strings.Join(cliErr.Suggestions, " "); strings.Contains(text, "--workspace") {
+		t.Errorf("missing-target error still offers --workspace: %s", text)
 	}
 }

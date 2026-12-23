@@ -296,7 +296,7 @@ func TestViewQuery_OneShot_ReturnsQueryID(t *testing.T) {
 		atomic.AddInt32(&hits, 1)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"query_id": "qid1",
+			"id":       "qid1",
 			"results":  []any{map[string]any{"id": "p1"}},
 			"has_more": false,
 		})
@@ -323,7 +323,7 @@ func TestViewQuery_All_PaginatesAndDeletesQuery(t *testing.T) {
 		case r.Method == "POST" && r.URL.Path == "/views/"+testID+"/queries":
 			atomic.AddInt32(&calls, 1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"query_id":    "qid2",
+				"id":          "qid2",
 				"results":     []any{map[string]any{"id": "p1"}},
 				"has_more":    true,
 				"next_cursor": "cur2",
@@ -335,7 +335,6 @@ func TestViewQuery_All_PaginatesAndDeletesQuery(t *testing.T) {
 				t.Errorf("expected start_cursor=cur2, got %q", r.URL.Query().Get("start_cursor"))
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"query_id": "qid2",
 				"results":  []any{map[string]any{"id": "p2"}},
 				"has_more": false,
 			})

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -186,6 +187,7 @@ func TestMarkdownSet_Replace_ContentFlag(t *testing.T) {
 	}
 }
 
+// insert_content takes `content`; new_str belongs to replace_content only.
 func TestMarkdownSet_Append_FileFlag(t *testing.T) {
 	dir := t.TempDir()
 	mdPath := filepath.Join(dir, "in.md")
@@ -193,15 +195,14 @@ func TestMarkdownSet_Append_FileFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var sawType, sawNewStr string
+	var sawType string
+	var sawInsert map[string]any
 
 	srv, cleanup := testDBServer(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		sawType, _ = body["type"].(string)
-		if ic, ok := body["insert_content"].(map[string]any); ok {
-			sawNewStr, _ = ic["new_str"].(string)
-		}
+		sawInsert, _ = body["insert_content"].(map[string]any)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"object":   "page_markdown",
@@ -214,7 +215,7 @@ func TestMarkdownSet_Append_FileFlag(t *testing.T) {
 
 	root := &cobra.Command{Use: "notion-cli", SilenceErrors: true, SilenceUsage: true}
 	RegisterMarkdownCommands(root)
-	root.SetArgs([]string{"markdown", "set", testPageID, "--file", mdPath, "--append", "--json"})
+	root.SetArgs([]string{"markdown", "set", testPageID, "--file", mdPath, "--append", "--allow-deleting-content", "--json"})
 	root.SetOut(&bytes.Buffer{})
 	root.SetErr(&bytes.Buffer{})
 
@@ -224,8 +225,8 @@ func TestMarkdownSet_Append_FileFlag(t *testing.T) {
 	if sawType != "insert_content" {
 		t.Errorf("type = %q, want insert_content", sawType)
 	}
-	if sawNewStr != "appended" {
-		t.Errorf("new_str = %q", sawNewStr)
+	if want := (map[string]any{"content": "appended"}); !reflect.DeepEqual(sawInsert, want) {
+		t.Errorf("insert_content = %v, want %v", sawInsert, want)
 	}
 }
 
@@ -279,5 +280,31 @@ func TestMarkdownSet_RequiresContent(t *testing.T) {
 
 	if err := root.Execute(); err == nil {
 		t.Fatal("expected error for missing content")
+	}
+}
+
+func TestMarkdownGet_IncludeTranscript(t *testing.T) {
+	var sent []string
+	_, cleanup := testDBServer(t, func(w http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.URL.Query().Get("include_transcript"))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"object": "page_markdown", "id": testPageID, "markdown": "notes"})
+	})
+	defer cleanup()
+
+	for _, extra := range [][]string{
+		nil,
+		{"--include-transcript"},
+		{"--include-transcript", "--json"},
+		{"--include-transcript", "--file", filepath.Join(t.TempDir(), "out.md")},
+	} {
+		args := append([]string{"markdown", "get", testPageID}, extra...)
+		if _, _, err := runCaptured(t, RegisterMarkdownCommands, args...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+
+	if want := []string{"", "true", "true", "true"}; !reflect.DeepEqual(sent, want) {
+		t.Errorf("include_transcript per request = %q, want %q", sent, want)
 	}
 }
