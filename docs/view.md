@@ -169,12 +169,15 @@ notion-cli view delete 5c6a2821-6bb1-4a7e-b6e1-c50111515c3d
 Execute a view's filter and sort configuration against its data source,
 caching the result set on the server.
 
-Without `--all`, returns the first page of results and a `query_id` you
-can pass to `view results` for manual pagination. Cached results expire
-15 minutes after creation.
+Without `--all`, returns the first page of results. The response's `id` is
+the query ID you pass to `view results` for manual pagination. Cached results
+expire 15 minutes after creation.
 
 With `--all`, paginates through every page automatically and deletes the
-server-side query cache when done.
+server-side query cache when done. The output has `results`, `result_count`,
+`has_more` and `next_cursor`. A query caches at most 10,000 rows; past that,
+JSON output includes `request_status` with `type: "incomplete"` and a warning
+is printed to stderr.
 
 ```
 USAGE
@@ -191,7 +194,7 @@ FLAGS
 EXAMPLES
 
 ```bash
-# Single-page query — returns first page + query_id
+# Single-page query — returns first page + the query's id
 notion-cli view query <view_id> --json
 
 # Full auto-paginated query — returns all results in one envelope

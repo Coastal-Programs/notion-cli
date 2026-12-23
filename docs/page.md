@@ -413,32 +413,26 @@ EXAMPLES
 
 ## `notion-cli page move PAGE_ID`
 
-Move a page to a new parent
+Move a page under another page or into a data source
 
 ```
 USAGE
-  $ notion-cli page move PAGE_ID [--parent <value> | --data-source <value> | --workspace] [-r] [-j]
-    [--page-size <value>] [--retry] [--timeout <value>] [--no-cache] [-v] [--minimal]
+  $ notion-cli page move PAGE_ID (--parent <page_id> | --data-source <data_source_id>)
+    [--json | --compact-json | --pretty | --raw | --csv | --markdown | -o <format>]
 
 ARGUMENTS
-  PAGE_ID  Page ID or full Notion URL (e.g., https://notion.so/...)
+  PAGE_ID  Page ID or full Notion URL
 
 FLAGS
-  -j, --json                   Output as JSON (recommended for automation)
-  -r, --raw                    Output raw JSON
-  -v, --verbose                [env: NOTION_CLI_VERBOSE] Enable verbose logging to stderr
-      --data-source=<value>    New parent data source ID (mutually exclusive with --parent and --workspace)
-      --minimal                Strip unnecessary metadata
-      --no-cache               Bypass cache and force fresh API calls
-      --page-size=<value>      [default: 100] Items per page
-      --parent=<value>         New parent page ID or URL (mutually exclusive with --data-source and --workspace)
-      --retry                  Auto-retry on rate limit
-      --timeout=<value>        [default: 30000] Request timeout in milliseconds
-      --workspace              Move to workspace root (mutually exclusive with --parent and --data-source)
+  --parent <page_id>        New parent page
+  --data-source <id>        New parent data source (use `db schema` or `db retrieve` to find it)
 
 DESCRIPTION
-  Move a Notion page to a new parent via POST /pages/{id}/move. Exactly one of --parent,
-  --data-source, or --workspace is required.
+  Move a Notion page to a new parent via POST /pages/{id}/move. Exactly one of --parent
+  or --data-source is required.
+
+  The Notion API cannot move a page to the workspace root, so --workspace returns
+  INVALID_REQUEST (exit 2) without contacting Notion. Drag the page there in the app.
 
 EXAMPLES
   Move a page under another page
@@ -449,12 +443,7 @@ EXAMPLES
 
     $ notion-cli page move PAGE_ID --data-source DATA_SOURCE_ID
 
-  Move a page to the workspace root
-
-    $ notion-cli page move PAGE_ID --workspace
-
   Move a page and output JSON
 
     $ notion-cli page move PAGE_ID --parent NEW_PARENT_PAGE_ID --json
 ```
-
