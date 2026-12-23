@@ -63,7 +63,9 @@ FLAGS
   -j, --json  Output as JSON (recommended for automation)
 
 DESCRIPTION
-  Retrieve a single workspace custom emoji by its ID.
+  Retrieve a single workspace custom emoji by its ID. Notion has no
+  retrieve-by-ID endpoint, so the CLI pages through the list (100 per request)
+  until it finds the ID. An unknown ID returns NOT_FOUND (exit 1).
 
 ALIASES
   $ notion-cli custom-emoji r <id>

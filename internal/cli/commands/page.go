@@ -563,14 +563,16 @@ func newPageMoveCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "move <page_id>",
 		Short: "Move a page to a new parent",
-		Long:  "Move a Notion page to a new parent via POST /pages/{id}/move.",
+		Long:  "Move a Notion page under another page or into a data source.",
 		Args:  cobra.ExactArgs(1),
 		RunE:  runPageMove,
 	}
 
 	cmd.Flags().String("parent", "", "New parent page ID")
 	cmd.Flags().String("data-source", "", "New parent data source ID")
-	cmd.Flags().Bool("workspace", false, "Move to workspace root")
+	// Hidden but kept, so scripts that pass it get an explanation, not "unknown flag".
+	cmd.Flags().Bool("workspace", false, "Not supported by the Notion API")
+	_ = cmd.Flags().MarkHidden("workspace")
 	cmd.MarkFlagsMutuallyExclusive("parent", "data-source", "workspace")
 	addOutputFlags(cmd)
 
@@ -586,6 +588,15 @@ func runPageMove(cmd *cobra.Command, args []string) error {
 
 	var parentBody map[string]any
 	switch {
+	case workspace:
+		return handleError(cmd, &clierrors.NotionCLIError{
+			Code:    clierrors.CodeInvalidRequest,
+			Message: "--workspace is not supported: the Notion API cannot move a page to the workspace root",
+			Suggestions: []string{
+				"Use --parent <page_id> or --data-source <data_source_id>",
+				"To move a page to the workspace root, drag it there in the Notion app",
+			},
+		})
 	case parentID != "":
 		id, err := resolveID(parentID)
 		if err != nil {
@@ -608,21 +619,13 @@ func runPageMove(cmd *cobra.Command, args []string) error {
 				"data_source_id": id,
 			},
 		}
-	case workspace:
-		parentBody = map[string]any{
-			"parent": map[string]any{
-				"type":      "workspace",
-				"workspace": true,
-			},
-		}
 	default:
 		return handleError(cmd, &clierrors.NotionCLIError{
 			Code:    clierrors.CodeMissingRequired,
-			Message: "one of --parent, --data-source, or --workspace is required",
+			Message: "one of --parent or --data-source is required",
 			Suggestions: []string{
 				"Use --parent <page_id> to move under a page",
 				"Use --data-source <data_source_id> to move under a data source",
-				"Use --workspace to move to the workspace root",
 			},
 		})
 	}

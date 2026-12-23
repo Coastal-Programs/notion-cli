@@ -274,3 +274,13 @@ func TestSetNestedField_ConflictingType(t *testing.T) {
 		t.Error("nesting under a non-object should fail rather than silently overwrite")
 	}
 }
+
+func TestAPICmd_ExamplesUsePublicRoutes(t *testing.T) {
+	example := newAPICmd().Example
+	if strings.Contains(example, "/export") {
+		t.Error("help shows a workspace export route the public API does not have")
+	}
+	if !strings.Contains(example, "Notion-Beta: status-group-filters-2026-10-06") {
+		t.Error("help should show a documented beta opt-in")
+	}
+}

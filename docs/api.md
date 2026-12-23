@@ -43,6 +43,11 @@ DESCRIPTION
   and from the body on POST; the command places it accordingly. Against a
   non-list endpoint the single response is printed unchanged.
 
+  The merged list keeps the last has_more. JSON output also carries the last
+  next_cursor, plus request_status when any page said the results were
+  incomplete (Notion returns at most 10,000 rows per query). A warning goes to
+  stderr then, and when the CLI stops after 1,000 pages.
+
   Absolute URLs are rejected: the bearer token is only ever sent to the
   configured API host. Non-2xx responses are reported with the same structured
   error envelope and exit code as every other command.
@@ -68,9 +73,10 @@ EXAMPLES
 
     $ notion-cli api async_tasks/<task_id>
 
-  Opt into a beta for one call
+  Opt into a beta for one call (status group filters)
 
-    $ notion-cli api -H 'Notion-Beta: workspace-as-code' workspaces/<id>/export
+    $ notion-cli api -H 'Notion-Beta: status-group-filters-2026-10-06' data_sources/<id>/query \
+        -F 'filter={"property":"Status","status":{"group_equals":"Complete"}}'
 
   Move a page to trash
 

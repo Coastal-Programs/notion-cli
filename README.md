@@ -148,7 +148,7 @@ notion-cli page create -d <DATA_SOURCE_ID> \
   --properties '{"Name": {"title": [{"text": {"content": "My Task"}}]}}'
 
 # Search the workspace
-notion-cli search "project" --output json
+notion-cli search -q "project" --output json
 ```
 
 All commands support `--output json` for machine-readable responses.
@@ -240,6 +240,9 @@ notion-cli page create -d <DATA_SOURCE_ID> \
   --template <TEMPLATE_PAGE_ID> \
   --template-timezone America/New_York \
   --wait --wait-timeout 30s
+
+# Read a page as markdown, including meeting note transcripts
+notion-cli markdown get <PAGE_ID> --include-transcript
 ```
 
 #### `page create --template`
@@ -305,10 +308,10 @@ notion-cli user bot
 
 ```bash
 # Search workspace
-notion-cli search "project" --output json
+notion-cli search -q "project" --output json
 
-# Search with filter
-notion-cli search "docs" --filter page
+# Only pages, up to 50 results
+notion-cli search -q "docs" --property page --limit 50
 ```
 
 ### Workspace
@@ -340,7 +343,8 @@ notion-cli api pages -f parent.page_id=<ID> -F 'properties={"title":[{"text":{"c
 
 # Explicit method and beta header
 notion-cli api -X PATCH pages/<ID> -F in_trash=true
-notion-cli api -H 'Notion-Beta: <feature>' <endpoint>
+notion-cli api -H 'Notion-Beta: status-group-filters-2026-10-06' data_sources/<ID>/query \
+  -F 'filter={"property":"Status","status":{"group_equals":"Complete"}}'
 ```
 
 ## Database Query Filtering
@@ -447,27 +451,25 @@ notion-cli db schema <DATABASE_ID> --output json
 # {
 #   "success": true,
 #   "data": {
-#     "database_id": "...",
+#     "id": "<DATABASE_ID>",
+#     "data_source_id": "<DATA_SOURCE_ID>",
 #     "title": "Tasks",
-#     "properties": {
-#       "Name": { "type": "title" },
-#       "Status": {
-#         "type": "select",
-#         "options": ["Not Started", "In Progress", "Done"]
-#       }
-#     }
+#     "property_count": 2,
+#     "properties": [
+#       { "name": "Name", "type": "title" },
+#       { "name": "Status", "type": "select", "options": ["Not Started", "In Progress", "Done"] }
+#     ]
 #   }
 # }
 ```
 
 ### Smart ID Resolution
 
-No need to worry about `database_id` vs `data_source_id` confusion. The CLI automatically detects and converts between them:
+`db query` and `db update` take a database ID and find its data source for you. `db schema` accepts either kind of ID:
 
 ```bash
-# Both work -- use whichever ID you have
-notion-cli db retrieve 1fb79d4c71bb8032b722c82305b63a00  # database_id
-notion-cli db retrieve 2gc80e5d82cc9043c833d93416c74b11  # data_source_id
+notion-cli db schema 1fb79d4c71bb8032b722c82305b63a00  # database_id
+notion-cli db schema 2ac80e5d82cc9043c833d93416c74b11  # data_source_id
 ```
 
 ### Workspace Caching
@@ -523,7 +525,7 @@ notion-cli auth login
 notion-cli whoami
 
 # Use a specific stored workspace
-notion-cli --auth-workspace haven search roadmap
+notion-cli --auth-workspace haven search -q roadmap
 NOTION_WORKSPACE=haven notion-cli sync
 
 # For CI/automation: environment variable

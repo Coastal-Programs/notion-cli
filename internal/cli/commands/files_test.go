@@ -521,3 +521,24 @@ func TestParseChunkSize_InvalidNumber(t *testing.T) {
 		t.Fatal("expected error for invalid number")
 	}
 }
+
+// Notion rejects the legacy audio types some system MIME tables return.
+func TestDetectContentType_Audio(t *testing.T) {
+	// Seed those legacy types so the test means the same on every OS.
+	for ext, legacy := range map[string]string{".m4a": "audio/mp4a-latm", ".wav": "audio/x-wav", ".aac": "audio/x-aac"} {
+		if err := mime.AddExtensionType(ext, legacy); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for name, want := range map[string]string{
+		"a.m4a": "audio/mp4", "A.M4A": "audio/mp4",
+		"b.wav": "audio/wav", "B.Wav": "audio/wav",
+		"c.aac": "audio/aac", "C.AAC": "audio/aac",
+		"d.unknownext": "application/octet-stream",
+	} {
+		if got := detectContentType(name); got != want {
+			t.Errorf("detectContentType(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
