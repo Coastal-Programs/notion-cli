@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -177,6 +178,12 @@ func outputFormatExplicit(cmd *cobra.Command) bool {
 	return false
 }
 
+// isJSONFormat reports whether f prints JSON, where added fields cannot disturb
+// table, CSV or markdown columns.
+func isJSONFormat(f output.Format) bool {
+	return f != output.FormatTable && f != output.FormatCSV && f != output.FormatMarkdown
+}
+
 // validateOutputFlag checks the --output flag value upfront and returns an error
 // for invalid values. Call this at the start of RunE handlers.
 func validateOutputFlag(cmd *cobra.Command) error {
@@ -312,7 +319,7 @@ func newDBQueryCmd() *cobra.Command {
 		RunE:    runDBQuery,
 	}
 
-	cmd.Flags().Int("page-size", 10, "Number of results per page")
+	cmd.Flags().Int("page-size", 10, "Number of results per page (100 with --page-all unless set)")
 	cmd.Flags().Bool("page-all", false, "Fetch all pages (auto-paginate)")
 	cmd.Flags().String("sort-property", "", "Property to sort by")
 	cmd.Flags().String("sort-direction", "", "Sort direction (asc or desc)")
@@ -421,15 +428,20 @@ func runDBQuery(cmd *cobra.Command, args []string) error {
 	}
 
 	pageAll, _ := cmd.Flags().GetBool("page-all")
+	// Fetching everything takes far fewer requests at Notion's maximum page size.
+	if pageAll && !cmd.Flags().Changed("page-size") {
+		body["page_size"] = 100
+	}
 	p := output.NewPrinter(outputFormat(cmd))
 
 	var allResults []any
+	var status pageStatus
 	pageCount := 0
 
 	for {
 		pageCount++
 		if pageCount > maxPaginationPages {
-			fmt.Fprintf(os.Stderr, "Warning: reached maximum pagination limit (%d pages)\n", maxPaginationPages)
+			warnPageLimit(cmd.ErrOrStderr())
 			break
 		}
 
@@ -440,14 +452,12 @@ func runDBQuery(cmd *cobra.Command, args []string) error {
 
 		results, _ := result["results"].([]any)
 		allResults = append(allResults, results...)
+		status.add(result)
 
-		hasMore, _ := result["has_more"].(bool)
-		nextCursor, _ := result["next_cursor"].(string)
-
-		if !pageAll || !hasMore || nextCursor == "" {
+		if !pageAll || status.cursor() == "" {
 			break
 		}
-		body["start_cursor"] = nextCursor
+		body["start_cursor"] = status.cursor()
 	}
 
 	// Apply --select filter on properties.
@@ -464,6 +474,8 @@ func runDBQuery(cmd *cobra.Command, args []string) error {
 		"results":      allResults,
 		"result_count": len(allResults),
 	}
+	status.report(data, p.Format)
+	status.warnIncomplete(cmd.ErrOrStderr())
 
 	p.PrintSuccess(data, "db query", start)
 	return nil
@@ -539,9 +551,11 @@ func newDBSchemaCmd() *cobra.Command {
 		Use:     "schema <database_id>",
 		Aliases: []string{"s"},
 		Short:   "Extract database schema",
-		Long:    "Extract a clean, AI-parseable schema from a Notion database.",
-		Args:    cobra.ExactArgs(1),
-		RunE:    runDBSchema,
+		Long: "Extract a clean, AI-parseable schema from a Notion database.\n\n" +
+			"Properties belong to data sources: a database ID shows its first data\n" +
+			"source, and a data source ID shows that one.",
+		Args: cobra.ExactArgs(1),
+		RunE: runDBSchema,
 	}
 
 	cmd.Flags().String("properties", "", "Comma-separated list of properties to include")
@@ -564,12 +578,22 @@ func runDBSchema(cmd *cobra.Command, args []string) error {
 		return handleError(cmd, err)
 	}
 
-	result, err := client.DatabaseRetrieve(cmd.Context(), dbID)
+	db, source, err := retrieveSchemaSource(cmd.Context(), client, dbID)
 	if err != nil {
 		return handleError(cmd, err)
 	}
 
-	schema := extractSchema(result)
+	schema := extractSchema(source)
+	if isJSONFormat(outputFormat(cmd)) {
+		schema["data_source_id"] = source["id"]
+	}
+	if db != nil {
+		schema["id"] = db["id"]
+		schema["title"] = extractPlainText(db["title"])
+		if sources, _ := db["data_sources"].([]any); len(sources) > 1 {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Note: database has %d data sources; showing the first (%v). Pass another data source ID to see its schema.\n", len(sources), source["id"])
+		}
+	}
 
 	// Filter properties if --properties is specified.
 	if propFilter, _ := cmd.Flags().GetString("properties"); propFilter != "" {
@@ -595,14 +619,39 @@ func runDBSchema(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// extractSchema transforms a Notion database object into a clean schema.
-func extractSchema(db map[string]any) map[string]any {
-	schema := map[string]any{
-		"id":    db["id"],
-		"title": extractPlainText(db["title"]),
+// retrieveSchemaSource returns the data source that holds the property schema
+// and, when id names a database, that database too.
+func retrieveSchemaSource(ctx context.Context, client *notion.Client, id string) (db, source map[string]any, err error) {
+	db, err = client.DatabaseRetrieve(ctx, id)
+	if err != nil {
+		var apiErr *notion.APIError
+		if !errors.As(err, &apiErr) || (apiErr.Status != 404 && apiErr.Status != 400) {
+			return nil, nil, err
+		}
+		// The ID may name a data source; if not, the first error is the useful one.
+		source, dsErr := client.DataSourceRetrieve(ctx, id)
+		if dsErr != nil {
+			return nil, nil, err
+		}
+		return nil, source, nil
 	}
 
-	props, _ := db["properties"].(map[string]any)
+	dataSourceID, err := resolver.FirstDataSourceID(db, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	source, err = client.DataSourceRetrieve(ctx, dataSourceID)
+	return db, source, err
+}
+
+// extractSchema transforms a Notion data source object into a clean schema.
+func extractSchema(source map[string]any) map[string]any {
+	schema := map[string]any{
+		"id":    source["id"],
+		"title": extractPlainText(source["title"]),
+	}
+
+	props, _ := source["properties"].(map[string]any)
 	var propList []map[string]any
 
 	for name, v := range props {
@@ -652,6 +701,7 @@ func extractSchema(db map[string]any) map[string]any {
 		if propType == "relation" {
 			if rel, ok := prop["relation"].(map[string]any); ok {
 				entry["relation_database_id"] = rel["database_id"]
+				entry["relation_data_source_id"] = rel["data_source_id"]
 				entry["relation_type"] = rel["type"]
 			}
 		}

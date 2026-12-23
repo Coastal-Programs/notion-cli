@@ -2,11 +2,14 @@ package commands
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"testing"
 
+	clierrors "github.com/Coastal-Programs/notion-cli/v6/internal/errors"
 	"github.com/spf13/cobra"
 )
 
@@ -110,17 +113,58 @@ func TestCustomEmojiList_Success(t *testing.T) {
 	}
 }
 
-func TestCustomEmojiRetrieve_Success(t *testing.T) {
+// testEmojiList serves the list route only; anything else is rejected, as Notion does.
+func testEmojiList(t *testing.T, pages map[string]string) (*[]string, func()) {
+	t.Helper()
+	var requests []string
 	_, cleanup := testCustomEmojiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.URL.RequestURI())
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(200)
-		_, _ = w.Write([]byte(`{"id":"00000000000000000000000000000001","name":"party"}`))
+		page, ok := pages[r.URL.Query().Get("start_cursor")]
+		if r.URL.Path != "/custom_emojis" || !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			page = `{"status":400,"code":"invalid_request_url","message":"Invalid request URL."}`
+		}
+		_, _ = w.Write([]byte(page))
+	})
+	return &requests, cleanup
+}
+
+func TestCustomEmojiRetrieve_Success(t *testing.T) {
+	requests, cleanup := testEmojiList(t, map[string]string{
+		"":   `{"results":[{"id":"00000000-0000-0000-0000-000000000001","name":"one","url":"u1"}],"has_more":true,"next_cursor":"c2"}`,
+		"c2": `{"results":[{"id":"00000000-0000-0000-0000-000000000002","name":"two","url":"u2"}],"has_more":true,"next_cursor":"c3"}`,
 	})
 	defer cleanup()
 
-	_, _, err := runCustomEmojiRoot(t, "custom-emoji", "retrieve", "00000000000000000000000000000001")
+	out, stderr, err := runCaptured(t, RegisterCustomEmojiCommands,
+		"custom-emoji", "retrieve", "00000000000000000000000000000002", "--json")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v (%s)", err, stderr)
+	}
+
+	data := envelopeData(t, out)
+	if data["name"] != "two" || data["url"] != "u2" || data["id"] != "00000000-0000-0000-0000-000000000002" {
+		t.Errorf("data = %v", data)
+	}
+	want := []string{"/custom_emojis?page_size=100", "/custom_emojis?page_size=100&start_cursor=c2"}
+	if !reflect.DeepEqual(*requests, want) {
+		t.Errorf("requests = %v, want %v (stop at the first match)", *requests, want)
+	}
+}
+
+func TestCustomEmojiRetrieve_NotFound(t *testing.T) {
+	_, cleanup := testEmojiList(t, map[string]string{
+		"": `{"results":[{"id":"00000000-0000-0000-0000-000000000001","name":"one","url":"u1"}],"has_more":false}`,
+	})
+	defer cleanup()
+
+	_, _, err := runCaptured(t, RegisterCustomEmojiCommands,
+		"custom-emoji", "retrieve", "00000000000000000000000000000002", "--json")
+
+	var cliErr *clierrors.NotionCLIError
+	if !errors.As(err, &cliErr) || cliErr.Code != clierrors.CodeNotFound || cliErr.ExitCode() != clierrors.ExitAPIError {
+		t.Errorf("err = %v, want NOT_FOUND with exit 1", err)
 	}
 }
 

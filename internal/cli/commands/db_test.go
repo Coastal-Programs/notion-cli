@@ -3,13 +3,16 @@ package commands
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	clierrors "github.com/Coastal-Programs/notion-cli/v6/internal/errors"
 	"github.com/spf13/cobra"
 )
 
@@ -308,8 +311,9 @@ func TestExtractSchema_WithRelation(t *testing.T) {
 			"Tasks": map[string]any{
 				"type": "relation",
 				"relation": map[string]any{
-					"database_id": "other-db",
-					"type":        "single_property",
+					"database_id":    "other-db",
+					"data_source_id": "other-ds",
+					"type":           "single_property",
 				},
 			},
 		},
@@ -318,6 +322,9 @@ func TestExtractSchema_WithRelation(t *testing.T) {
 	props := schema["properties"].([]map[string]any)
 	if props[0]["relation_database_id"] != "other-db" {
 		t.Errorf("relation_database_id = %v", props[0]["relation_database_id"])
+	}
+	if props[0]["relation_data_source_id"] != "other-ds" {
+		t.Errorf("relation_data_source_id = %v", props[0]["relation_data_source_id"])
 	}
 }
 
@@ -454,23 +461,142 @@ func TestDBRetrieve_RequiresArg(t *testing.T) {
 	}
 }
 
-func TestDBSchema_Success(t *testing.T) {
+const (
+	schemaDBID = "11111111-1111-1111-1111-111111111111"
+	schemaDSID = "22222222-2222-2222-2222-222222222222"
+)
+
+// testSchemaServer mimics the split since Notion-Version 2025-09-03: a database
+// only lists its data sources, and each data source carries the properties.
+func testSchemaServer(t *testing.T, sourceIDs ...string) (*[]string, func()) {
+	t.Helper()
+	var paths []string
 	_, cleanup := testDBServer(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"object": "database",
-			"id":     "db-1",
-			"title":  []any{map[string]any{"plain_text": "My DB"}},
-			"properties": map[string]any{
-				"Name": map[string]any{"type": "title"},
-			},
-		})
+		switch r.URL.Path {
+		case "/databases/" + schemaDBID:
+			sources := []any{}
+			for _, id := range sourceIDs {
+				sources = append(sources, map[string]any{"id": id, "name": "Source"})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object":       "database",
+				"id":           schemaDBID,
+				"title":        []any{map[string]any{"plain_text": "My DB"}},
+				"data_sources": sources,
+			})
+		case "/data_sources/" + schemaDSID:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object": "data_source",
+				"id":     schemaDSID,
+				"title":  []any{map[string]any{"plain_text": "My source"}},
+				"properties": map[string]any{
+					"Name": map[string]any{"type": "title", "title": map[string]any{}},
+					"Stage": map[string]any{"type": "select", "select": map[string]any{
+						"options": []any{map[string]any{"name": "Open"}},
+					}},
+					"Project": map[string]any{"type": "relation", "relation": map[string]any{
+						"type": "dual_property", "database_id": "rel-db", "data_source_id": "rel-ds",
+					}},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object": "error", "status": 404, "code": "object_not_found",
+				"message": "Could not find " + r.URL.Path,
+			})
+		}
 	})
+	return &paths, cleanup
+}
+
+// schemaData runs `db schema` and returns its data object and stderr.
+func schemaData(t *testing.T, args ...string) (map[string]any, string) {
+	t.Helper()
+	out, stderr, err := runCaptured(t, RegisterDBCommands, append([]string{"db", "schema", "--json"}, args...)...)
+	if err != nil {
+		t.Fatalf("db schema: %v (%s)", err, stderr)
+	}
+	return envelopeData(t, out), stderr
+}
+
+func propertiesByName(t *testing.T, data map[string]any) map[string]map[string]any {
+	t.Helper()
+	list, _ := data["properties"].([]any)
+	byName := map[string]map[string]any{}
+	for _, item := range list {
+		prop, _ := item.(map[string]any)
+		name, _ := prop["name"].(string)
+		byName[name] = prop
+	}
+	return byName
+}
+
+func TestDBSchema_ReadsDataSourceProperties(t *testing.T) {
+	paths, cleanup := testSchemaServer(t, schemaDSID)
 	defer cleanup()
 
-	_, _, err := runDBRoot(t, "db", "schema", "11111111111111111111111111111111")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	data, stderr := schemaData(t, schemaDBID)
+
+	if data["id"] != schemaDBID || data["title"] != "My DB" || data["data_source_id"] != schemaDSID {
+		t.Errorf("id/title/data_source_id = %v/%v/%v", data["id"], data["title"], data["data_source_id"])
+	}
+	props := propertiesByName(t, data)
+	if data["property_count"] != float64(3) || len(props) != 3 {
+		t.Fatalf("property_count = %v, properties = %v", data["property_count"], props)
+	}
+	project := props["Project"]
+	if project["relation_database_id"] != "rel-db" || project["relation_data_source_id"] != "rel-ds" {
+		t.Errorf("relation = %v", project)
+	}
+	want := []string{"/databases/" + schemaDBID, "/data_sources/" + schemaDSID}
+	if !reflect.DeepEqual(*paths, want) {
+		t.Errorf("requests = %v, want %v", *paths, want)
+	}
+	if stderr != "" {
+		t.Errorf("unexpected stderr: %q", stderr)
+	}
+}
+
+func TestDBSchema_AcceptsDataSourceID(t *testing.T) {
+	_, cleanup := testSchemaServer(t)
+	defer cleanup()
+
+	data, _ := schemaData(t, schemaDSID)
+
+	if data["id"] != schemaDSID || data["title"] != "My source" || data["property_count"] != float64(3) {
+		t.Errorf("data = %v", data)
+	}
+}
+
+func TestDBSchema_ReportsFirstErrorWhenNeitherExists(t *testing.T) {
+	paths, cleanup := testSchemaServer(t)
+	defer cleanup()
+
+	_, _, err := runCaptured(t, RegisterDBCommands, "db", "schema", "99999999999999999999999999999999", "--json")
+
+	var cliErr *clierrors.NotionCLIError
+	if !errors.As(err, &cliErr) || !strings.Contains(cliErr.Message, "/databases/") {
+		t.Errorf("err = %v, want the database lookup's error", err)
+	}
+	if len(*paths) != 2 {
+		t.Errorf("requests = %v, want database then data source", *paths)
+	}
+}
+
+func TestDBSchema_NotesExtraDataSources(t *testing.T) {
+	_, cleanup := testSchemaServer(t, schemaDSID, "33333333-3333-3333-3333-333333333333")
+	defer cleanup()
+
+	data, stderr := schemaData(t, schemaDBID)
+
+	if data["data_source_id"] != schemaDSID {
+		t.Errorf("data_source_id = %v", data["data_source_id"])
+	}
+	if !strings.Contains(stderr, "2 data sources") {
+		t.Errorf("stderr = %q, want a note about the other data source", stderr)
 	}
 }
 
@@ -738,18 +864,13 @@ func TestDBQuery_WithFilter(t *testing.T) {
 }
 
 func TestDBSchema_WithPropertiesFlag(t *testing.T) {
-	_, cleanup := testDBServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"object":     "database",
-			"id":         "db-1",
-			"properties": map[string]any{"Name": map[string]any{"type": "title"}, "Status": map[string]any{"type": "select", "select": map[string]any{}}},
-		})
-	})
+	_, cleanup := testSchemaServer(t, schemaDSID)
 	defer cleanup()
 
-	_, _, err := runDBRoot(t, "db", "schema", "11111111111111111111111111111111", "--properties", "Name")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	data, _ := schemaData(t, schemaDBID, "--properties", "Name")
+
+	props := propertiesByName(t, data)
+	if len(props) != 1 || props["Name"] == nil {
+		t.Errorf("properties = %v, want only Name", props)
 	}
 }

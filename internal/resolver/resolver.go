@@ -137,7 +137,12 @@ func PrimaryDataSourceID(ctx context.Context, c *notion.Client, databaseID strin
 	if err != nil {
 		return "", err
 	}
+	return FirstDataSourceID(db, databaseID)
+}
 
+// FirstDataSourceID returns data_sources[0].id of an already retrieved database
+// object, with the same errors as PrimaryDataSourceID.
+func FirstDataSourceID(db map[string]any, databaseID string) (string, error) {
 	raw, ok := db["data_sources"].([]any)
 	if !ok || len(raw) == 0 {
 		return "", &cliErrors.NotionCLIError{

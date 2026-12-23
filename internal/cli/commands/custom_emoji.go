@@ -4,17 +4,21 @@
 // Notion Custom Emojis API (Notion-Version 2026-03-11):
 //
 //	GET /v1/custom_emojis
-//	GET /v1/custom_emojis/{id}
+//
+// The API has no retrieve-by-ID route, so `retrieve` searches the list.
 //
 // See https://developers.notion.com/reference/list-custom-emojis.
 package commands
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
 
+	clierrors "github.com/Coastal-Programs/notion-cli/v6/internal/errors"
 	"github.com/Coastal-Programs/notion-cli/v6/internal/notion"
+	"github.com/Coastal-Programs/notion-cli/v6/internal/resolver"
 	"github.com/Coastal-Programs/notion-cli/v6/pkg/output"
 	"github.com/spf13/cobra"
 )
@@ -147,7 +151,7 @@ func newCustomEmojiRetrieveCmd() *cobra.Command {
 		Use:     "retrieve <custom_emoji_id>",
 		Aliases: []string{"r", "get"},
 		Short:   "Retrieve a custom emoji",
-		Long:    "Retrieve a single workspace custom emoji by ID.",
+		Long:    "Retrieve a single workspace custom emoji by ID, found by paging through the list.",
 		Args:    cobra.ExactArgs(1),
 		RunE:    runCustomEmojiRetrieve,
 	}
@@ -169,12 +173,44 @@ func runCustomEmojiRetrieve(cmd *cobra.Command, args []string) error {
 		return handleError(cmd, err)
 	}
 
-	result, err := client.CustomEmojiRetrieve(cmd.Context(), id)
+	emoji, err := findCustomEmoji(cmd.Context(), client, id)
 	if err != nil {
 		return handleError(cmd, err)
 	}
 
 	p := output.NewPrinter(outputFormat(cmd))
-	p.PrintSuccess(result, "custom-emoji retrieve", start)
+	p.PrintSuccess(emoji, "custom-emoji retrieve", start)
 	return nil
+}
+
+// findCustomEmoji pages through the workspace's custom emojis until id matches.
+func findCustomEmoji(ctx context.Context, client *notion.Client, id string) (map[string]any, error) {
+	qp := notion.QueryParams{PageSize: 100}
+	for page := 1; page <= maxPaginationPages; page++ {
+		result, err := client.CustomEmojiList(ctx, qp)
+		if err != nil {
+			return nil, err
+		}
+		results, _ := result["results"].([]any)
+		for _, item := range results {
+			emoji, _ := item.(map[string]any)
+			if got, _ := emoji["id"].(string); resolver.FormatID(got) == id {
+				return emoji, nil
+			}
+		}
+		hasMore, _ := result["has_more"].(bool)
+		nextCursor, _ := result["next_cursor"].(string)
+		if !hasMore || nextCursor == "" {
+			break
+		}
+		qp.StartCursor = nextCursor
+	}
+	return nil, &clierrors.NotionCLIError{
+		Code:       clierrors.CodeNotFound,
+		Message:    fmt.Sprintf("custom emoji %s not found", id),
+		HTTPStatus: 404,
+		Suggestions: []string{
+			"Run 'notion-cli custom-emoji list --all' to see the available IDs",
+		},
+	}
 }

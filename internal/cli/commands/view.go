@@ -449,7 +449,7 @@ func newViewQueryCmd() *cobra.Command {
 		Aliases: []string{"q"},
 		Short:   "Create a view query",
 		Long: "Execute a view's filter and sort configuration against its data source, caching the full result set on the server. " +
-			"Without --all, returns the first page of results plus a query_id for paginating via `view results`. " +
+			"Without --all, returns the first page of results plus the query's id for paginating via `view results`. " +
 			"With --all, paginates through all results automatically and deletes the query when done. " +
 			"Cached results expire 15 minutes after creation.",
 		Args: cobra.ExactArgs(1),
@@ -484,7 +484,7 @@ func runViewQuery(cmd *cobra.Command, args []string) error {
 		body["page_size"] = pageSize
 	}
 
-	// Create the initial query — returns first page + query_id.
+	// Create the initial query — returns first page + the query's id.
 	first, err := client.ViewQueryCreate(cmd.Context(), id, body)
 	if err != nil {
 		return handleError(cmd, err)
@@ -497,8 +497,10 @@ func runViewQuery(cmd *cobra.Command, args []string) error {
 	}
 
 	// --all: paginate through every page, then delete the query.
-	queryID, _ := first["query_id"].(string)
+	queryID, _ := first["id"].(string)
 	allResults, _ := first["results"].([]any)
+	var status pageStatus
+	status.add(first)
 
 	pageCount := 1
 	qp := notion.QueryParams{}
@@ -506,21 +508,16 @@ func runViewQuery(cmd *cobra.Command, args []string) error {
 		qp.PageSize = pageSize
 	}
 
-	for {
-		hasMore, _ := first["has_more"].(bool)
-		nextCursor, _ := first["next_cursor"].(string)
-		if !hasMore || nextCursor == "" {
-			break
-		}
-
+	for status.cursor() != "" {
 		pageCount++
 		if pageCount > maxPaginationPages {
-			fmt.Fprintf(os.Stderr, "Warning: reached maximum pagination limit (%d pages)\n", maxPaginationPages)
+			warnPageLimit(cmd.ErrOrStderr())
+			status.nextCursor = nil // the query it belongs to is deleted below
 			break
 		}
 
-		qp.StartCursor = nextCursor
-		first, err = client.ViewQueryResults(cmd.Context(), id, queryID, qp)
+		qp.StartCursor = status.cursor()
+		page, err := client.ViewQueryResults(cmd.Context(), id, queryID, qp)
 		if err != nil {
 			// Best-effort cleanup before returning error.
 			if queryID != "" {
@@ -529,8 +526,9 @@ func runViewQuery(cmd *cobra.Command, args []string) error {
 			return handleError(cmd, err)
 		}
 
-		page, _ := first["results"].([]any)
-		allResults = append(allResults, page...)
+		results, _ := page["results"].([]any)
+		allResults = append(allResults, results...)
+		status.add(page)
 	}
 
 	// Clean up the server-side query cache.
@@ -541,12 +539,14 @@ func runViewQuery(cmd *cobra.Command, args []string) error {
 	data := map[string]any{
 		"object":       "list",
 		"results":      allResults,
-		"has_more":     false,
-		"next_cursor":  nil,
+		"has_more":     status.hasMore,
+		"next_cursor":  status.nextCursor,
 		"result_count": len(allResults),
 	}
 
 	p := output.NewPrinter(outputFormat(cmd))
+	status.report(data, p.Format)
+	status.warnIncomplete(cmd.ErrOrStderr())
 	p.PrintSuccess(data, "view query", start)
 	return nil
 }

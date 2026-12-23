@@ -114,10 +114,22 @@ func parseChunkSize(s string) (int64, error) {
 	return bytes, nil
 }
 
+// audioContentTypes overrides system MIME tables whose legacy audio types Notion
+// rejects (macOS returns audio/mp4a-latm, audio/x-wav and audio/x-aac).
+var audioContentTypes = map[string]string{
+	".m4a": "audio/mp4",
+	".wav": "audio/wav",
+	".aac": "audio/aac",
+}
+
 // detectContentType returns the MIME type for the given filename, falling back
 // to application/octet-stream for unknown extensions.
 func detectContentType(filename string) string {
-	ct := mime.TypeByExtension(filepath.Ext(filename))
+	ext := filepath.Ext(filename)
+	if ct, ok := audioContentTypes[strings.ToLower(ext)]; ok {
+		return ct
+	}
+	ct := mime.TypeByExtension(ext)
 	if ct == "" {
 		return "application/octet-stream"
 	}
