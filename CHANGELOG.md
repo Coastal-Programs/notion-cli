@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.0] - 2026-12-23
+
 ### Added
 - **`markdown get --include-transcript`** returns full meeting note transcripts (`include_transcript=true`) in plain, `--file` and JSON output. The default is unchanged.
 - **Paginated results now say when they are incomplete.** JSON output from `db query` and `search` includes `has_more` and `next_cursor`; those, `view query --all` and `api --paginate` include `request_status` when Notion reports the results were cut off (10,000 rows per query), with a warning on stderr. `view query --all` and `api --paginate` no longer hardcode `has_more: false`. `search --limit` requests only what is left, so `next_cursor` continues right after the last result. Table, CSV and markdown columns are unchanged.
@@ -14,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Multi-page fetches use 100-row pages.** `db query --page-all`, and `search` with `--limit` or a client-side filter, now request Notion's maximum page size unless `--page-size` is set: the same results in up to 20 times fewer requests.
+- **Dependencies:** `github.com/zalando/go-keyring` v0.2.8 → v0.2.9, `golang.org/x/term` v0.48.0 → v0.49.0 and `golang.org/x/sys` v0.50.0 → v0.51.0 ([#142](https://github.com/Coastal-Programs/notion-cli/pull/142)).
 
 ### Fixed
 - **`db schema` returns properties again.** Since Notion-Version `2025-09-03`, properties belong to a database's data sources, so the command always reported none. It now reads the first data source, also accepts a data source ID, and notes on stderr when a database has several.
@@ -23,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`.m4a`, `.wav` and `.aac` uploads are accepted.** Some systems' MIME tables give legacy types Notion rejects; the CLI now sends `audio/mp4`, `audio/wav` and `audio/aac`.
 - **`page move --workspace` says why it cannot work.** The API has no workspace parent, so the command now returns `INVALID_REQUEST` (exit 2, previously 1) without sending anything, and the flag is hidden from help.
 - **Help text:** the `api` beta example used a route the public API does not have, and `markdown get` pointed at `--output PATH` instead of `--file PATH`.
+
+### CI
+- Bumped `actions/setup-node` to v7.2.0 and `anthropics/claude-code-action` to a newer `v1` commit ([#140](https://github.com/Coastal-Programs/notion-cli/pull/140)).
 
 ## [6.4.4] - 2026-12-22
 
